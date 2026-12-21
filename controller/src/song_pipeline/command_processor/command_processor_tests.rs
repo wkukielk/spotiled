@@ -13,9 +13,9 @@ async fn connect_passes_hostname_and_returns_ack_json() {
         .times(1)
         .return_once(|_| Ok(()));
 
-    let mut processor = CommandProcessor::new();
+    let mut processor = ControllerCommandProcessor::new(controller);
     let result = processor
-        .process(&mut controller, "connect spotiled-esp32.local")
+        .process("connect spotiled-esp32.local")
         .await;
 
     assert_eq!(result, Ok(r#"{"ack":"ok"}"#.to_string()));
@@ -29,9 +29,9 @@ async fn connect_failure_returns_error_json() {
         .times(1)
         .return_once(|_| Err(SongPipelineError::LEDConnectionError));
 
-    let mut processor = CommandProcessor::new();
+    let mut processor = ControllerCommandProcessor::new(controller);
     let result = processor
-        .process(&mut controller, "connect spotiled-esp32.local")
+        .process("connect spotiled-esp32.local")
         .await;
 
     assert_eq!(
@@ -42,10 +42,10 @@ async fn connect_failure_returns_error_json() {
 
 #[tokio::test]
 async fn connect_without_hostname_returns_error_json_without_touching_controller() {
-    let mut controller = MockController::new();
+    let controller = MockController::new();
 
-    let mut processor = CommandProcessor::new();
-    let result = processor.process(&mut controller, "connect").await;
+    let mut processor = ControllerCommandProcessor::new(controller);
+    let result = processor.process("connect").await;
 
     assert_eq!(
         result,
@@ -61,8 +61,8 @@ async fn disconnect_success_returns_ack_json() {
         .times(1)
         .return_once(|| Ok(()));
 
-    let mut processor = CommandProcessor::new();
-    let result = processor.process(&mut controller, "disconnect").await;
+    let mut processor = ControllerCommandProcessor::new(controller);
+    let result = processor.process("disconnect").await;
 
     assert_eq!(result, Ok(r#"{"ack":"ok"}"#.to_string()));
 }
@@ -76,9 +76,9 @@ async fn authorize_passes_code_and_verifier_and_returns_ack_json() {
         .times(1)
         .return_once(|_, _| Ok(()));
 
-    let mut processor = CommandProcessor::new();
+    let mut processor = ControllerCommandProcessor::new(controller);
     let result = processor
-        .process(&mut controller, "authorize auth-code code-verifier")
+        .process("authorize auth-code code-verifier")
         .await;
 
     assert_eq!(result, Ok(r#"{"ack":"ok"}"#.to_string()));
@@ -92,9 +92,9 @@ async fn authorize_failure_returns_error_json() {
         .times(1)
         .return_once(|_, _| Err(SongPipelineError::SpotifyError(SpotifyError::NoCache)));
 
-    let mut processor = CommandProcessor::new();
+    let mut processor = ControllerCommandProcessor::new(controller);
     let result = processor
-        .process(&mut controller, "authorize auth-code code-verifier")
+        .process("authorize auth-code code-verifier")
         .await;
 
     assert_eq!(result, Err(r#"{"error":"Spotify error"}"#.to_string()));
@@ -104,9 +104,9 @@ async fn authorize_failure_returns_error_json() {
 async fn authorize_without_verifier_returns_error_json_without_touching_controller() {
     let mut controller = MockController::new();
 
-    let mut processor = CommandProcessor::new();
+    let mut processor = ControllerCommandProcessor::new(controller);
     let result = processor
-        .process(&mut controller, "authorize auth-code")
+        .process("authorize auth-code")
         .await;
 
     assert_eq!(
@@ -123,8 +123,8 @@ async fn status_returns_username_when_connected() {
         .times(1)
         .return_once(|| Ok(Some("someuser".to_string())));
 
-    let mut processor = CommandProcessor::new();
-    let result = processor.process(&mut controller, "status").await;
+    let mut processor = ControllerCommandProcessor::new(controller);
+    let result = processor.process("status").await;
 
     assert_eq!(result, Ok(r#"{"username":"someuser"}"#.to_string()));
 }
@@ -137,18 +137,18 @@ async fn status_returns_null_username_when_not_connected() {
         .times(1)
         .return_once(|| Ok(None));
 
-    let mut processor = CommandProcessor::new();
-    let result = processor.process(&mut controller, "status").await;
+    let mut processor = ControllerCommandProcessor::new(controller);
+    let result = processor.process("status").await;
 
     assert_eq!(result, Ok(r#"{"username":null}"#.to_string()));
 }
 
 #[tokio::test]
 async fn unknown_command_returns_error_json_without_touching_controller() {
-    let mut controller = MockController::new();
+    let controller = MockController::new();
 
-    let mut processor = CommandProcessor::new();
-    let result = processor.process(&mut controller, "banana").await;
+    let mut processor = ControllerCommandProcessor::new(controller);
+    let result = processor.process("banana").await;
 
     assert_eq!(result, Err(r#"{"error":"Unknown command"}"#.to_string()));
 }

@@ -1,29 +1,43 @@
 use super::{Controller, SongPipelineError};
+use async_trait::async_trait;
 use std::iter::Iterator;
 
-pub(crate) struct CommandProcessor;
+#[cfg_attr(test, mockall::automock)]
+#[async_trait]
+pub(crate) trait CommandProcessor: Send {
+    async fn process(&mut self, command: &str) -> Result<String, String>;
+}
+
+pub(crate) struct ControllerCommandProcessor<C: Controller> {
+    controller: C
+}
 
 fn get_next_part<'a>(parts: &mut impl Iterator<Item=&'a str>) -> Result<&'a str, SongPipelineError> {
     parts.next().ok_or(SongPipelineError::IllFormedCommand)
 }
 
-impl CommandProcessor {
-    pub(crate) fn new() -> Self {
-        Self
-    }
-
-    pub(crate) async fn process<C: Controller>(
-        &mut self,
-        controller: &mut C,
-        command: &str,
-    ) -> Result<String, String> {
-        match Self::dispatch(controller, command).await {
+#[async_trait]
+impl<C> CommandProcessor for ControllerCommandProcessor<C>
+where
+    C: Controller,
+{
+    async fn process(&mut self, command: &str) -> Result<String, String> {
+        match Self::dispatch(&mut self.controller, command).await {
             Ok(reply) => Ok(reply.to_string()),
             Err(err) => Err(serde_json::json!({ "error": err.to_string() }).to_string()),
         }
     }
+}
 
-    async fn dispatch<C: Controller>(
+impl<C> ControllerCommandProcessor<C>
+where
+    C: Controller,
+{
+    pub(crate) fn new(controller: C) -> Self {
+        Self { controller }
+    }
+
+    async fn dispatch(
         controller: &mut C,
         command: &str,
     ) -> Result<serde_json::Value, SongPipelineError> {

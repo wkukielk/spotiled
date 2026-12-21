@@ -36,17 +36,19 @@ fn compute_sas_is_six_grouped_digits() {
     }
 }
 
-/// Drives the server's half of `run_pairing` over an in-memory duplex stream, returning a raw
+/// Runs `SasPairing` as the server over an in-memory duplex stream, returning a raw
 /// `WebSocketStream` the test controls as the "client" — so each test can play out its own wire
-/// sequence without a real TCP connection.
+/// sequence without a real TCP connection. Wrap it in `WsMessageStream` to talk to the server.
 async fn spawn_pair() -> (
     WebSocketStream<tokio::io::DuplexStream>,
     tokio::task::JoinHandle<()>,
 ) {
     let (client_io, server_io) = tokio::io::duplex(8192);
     let handle = tokio::spawn(async move {
-        let ws = accept_async(server_io).await.unwrap();
-        run_pairing(ws, cert_fp()).await;
+        let mut ws = accept_async(server_io).await.unwrap();
+        SasPairing::new(cert_fp())
+            .run(&mut WsMessageStream::new(&mut ws))
+            .await;
     });
     let (client_ws, _) = client_async("ws://localhost/pair", client_io).await.unwrap();
     (client_ws, handle)
@@ -54,9 +56,7 @@ async fn spawn_pair() -> (
 
 /// Runs the client side of the handshake (commit, receive the server's key, reveal), returning
 /// the negotiated shared secret and both public keys so a test can compute the expected SAS.
-async fn handshake(
-    ws: &mut WebSocketStream<tokio::io::DuplexStream>,
-) -> ([u8; 32], [u8; 32], [u8; 32]) {
+async fn handshake(ws: &mut dyn MessageStream) -> ([u8; 32], [u8; 32], [u8; 32]) {
     let secret = EphemeralSecret::random();
     let client_pub = PublicKey::from(&secret);
     let commit: [u8; 32] = Sha256::digest(client_pub.as_bytes()).into();
@@ -84,7 +84,8 @@ async fn handshake(
 #[tokio::test]
 #[serial]
 async fn confirming_completes_pairing() {
-    let (mut ws, handle) = spawn_pair().await;
+    let (mut client_ws, handle) = spawn_pair().await;
+    let mut ws = WsMessageStream::new(&mut client_ws);
     let (client_pub, server_pub, shared) = handshake(&mut ws).await;
 
     let expected_sas = compute_sas(&client_pub, &server_pub, &shared, &cert_fp());
@@ -101,7 +102,7 @@ async fn confirming_completes_pairing() {
         .await
         .unwrap();
 
-    let reply = next_text(&mut ws).await.unwrap();
+    let reply = ws.next().await.unwrap();
     assert_eq!(reply, r#"{"type":"paired"}"#);
 
     handle.await.unwrap();
@@ -111,14 +112,15 @@ async fn confirming_completes_pairing() {
 #[tokio::test]
 #[serial]
 async fn rejecting_replies_rejected() {
-    let (mut ws, handle) = spawn_pair().await;
+    let (mut client_ws, handle) = spawn_pair().await;
+    let mut ws = WsMessageStream::new(&mut client_ws);
     handshake(&mut ws).await;
 
     send_json(&mut ws, &serde_json::json!({ "type": "reject" }))
         .await
         .unwrap();
 
-    let reply = next_text(&mut ws).await.unwrap();
+    let reply = ws.next().await.unwrap();
     assert_eq!(reply, r#"{"type":"rejected"}"#);
 
     handle.await.unwrap();
@@ -127,7 +129,8 @@ async fn rejecting_replies_rejected() {
 
 #[tokio::test]
 async fn revealing_a_key_that_does_not_match_the_commitment_aborts_the_connection() {
-    let (mut ws, handle) = spawn_pair().await;
+    let (mut client_ws, handle) = spawn_pair().await;
+    let mut ws = WsMessageStream::new(&mut client_ws);
 
     let secret = EphemeralSecret::random();
     let committed_pub = PublicKey::from(&secret);
@@ -151,7 +154,7 @@ async fn revealing_a_key_that_does_not_match_the_commitment_aborts_the_connectio
     .await
     .unwrap();
 
-    assert!(next_text(&mut ws).await.is_err());
+    assert_eq!(ws.next().await, None);
     handle.await.unwrap();
 }
 

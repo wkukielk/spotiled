@@ -13,6 +13,10 @@ pub trait LedSocket: Sized + Send + Sync {
     async fn send_rgb(&mut self, rgb: &Rgb) -> Result<(), std::io::Error>;
 }
 
+fn fade_message(rgb: &Rgb) -> String {
+    format!(r#"{{"cmd":"fade","r":{},"g":{},"b":{}}}"#, rgb.r, rgb.g, rgb.b)
+}
+
 pub struct WsLedSocket {
     stream: WebSocketStream<MaybeTlsStream<TcpStream>>,
 }
@@ -25,10 +29,7 @@ impl LedSocket for WsLedSocket {
     }
 
     async fn send_rgb(&mut self, rgb: &Rgb) -> Result<(), std::io::Error> {
-        let msg = format!(
-            r#"{{"cmd":"fade","r":{},"g":{},"b":{}}}"#,
-            rgb.r, rgb.g, rgb.b
-        );
+        let msg = fade_message(rgb);
         log::info!("sending {:?}", msg);
         self.stream
             .send(Message::text(msg))
@@ -48,11 +49,7 @@ impl LedSocket for LogSocket {
     }
 
     async fn send_rgb(&mut self, rgb: &Rgb) -> Result<(), std::io::Error> {
-        let msg = format!(
-            r#"{{"cmd":"fade","r":{},"g":{},"b":{}}}"#,
-            rgb.r, rgb.g, rgb.b
-        );
-        log::info!("{}", msg);
+        log::info!("dry run, not sending {}", fade_message(rgb));
         Ok(())
     }
 }

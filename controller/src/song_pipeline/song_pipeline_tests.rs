@@ -1,34 +1,90 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use tokio::sync::mpsc;
-use tokio_tungstenite::MaybeTlsStream;
-use tokio_tungstenite::connect_async;
+use mockall::predicate::eq;
+use rustls::pki_types::ServerName;
+use rustls::{ClientConfig, RootCertStore, ServerConfig};
+use tokio_rustls::TlsConnector;
+use tokio_rustls::client::TlsStream as ClientTlsStream;
+use tokio_tungstenite::client_async;
 
+use super::command_processor::MockCommandProcessor;
 use super::*;
+use crate::pairing::{DynMessageStream, MockPairing};
+use crate::tls_identity;
 
-async fn spawn_server(controller: MockController) -> SocketAddr {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let mut pipeline = WsServer {
-        controller,
-        processor: CommandProcessor::new(),
-    };
+type ClientWs = WebSocketStream<ClientTlsStream<TcpStream>>;
 
-    tokio::spawn(async move {
-        let _ = pipeline.serve(listener).await;
-    });
+/// Stands in for the real pairing: greets the client and returns, so a test can tell the
+/// connection reached it.
+struct GreetingPairing;
 
-    addr
+#[async_trait]
+impl Pairing for GreetingPairing {
+    async fn run<'a>(&self, ws: &'a mut DynMessageStream<'a>) {
+        ws.send("pairing").await.unwrap();
+    }
 }
 
-async fn connect_client(addr: SocketAddr) -> WebSocketStream<MaybeTlsStream<TcpStream>> {
-    let (ws, _) = connect_async(format!("ws://{addr}")).await.unwrap();
-    ws
+struct TestServer {
+    addr: SocketAddr,
+    connector: TlsConnector,
 }
 
-async fn expect_text(ws: &mut WebSocketStream<MaybeTlsStream<TcpStream>>, expected: &str) {
-    let msg = tokio::time::timeout(Duration::from_secs(1), ws.next())
+impl TestServer {
+    /// Starts a server that hands every text frame to `processor`. Pairing is never expected.
+    async fn spawn(processor: MockCommandProcessor) -> Self {
+        Self::spawn_with_pairing(processor, MockPairing::new()).await
+    }
+
+    async fn spawn_with_pairing<P: Pairing + 'static>(
+        processor: MockCommandProcessor,
+        pairing: P,
+    ) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let (certpair, _) = tls_identity::load_or_generate_cert(dir.path(), "localhost").unwrap();
+        let (certs, key) = tls_identity::parse_certpair(&certpair).unwrap();
+
+        let mut roots = RootCertStore::empty();
+        roots.add_parsable_certificates(certs.iter().cloned());
+        let server_config = ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .unwrap();
+        let acceptor = TlsAcceptor::from(Arc::new(server_config));
+
+        let client_config = ClientConfig::builder()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let connector = TlsConnector::from(Arc::new(client_config));
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut server = WsServer::new(processor, listener, acceptor, pairing);
+        tokio::spawn(async move { server.serve().await });
+
+        Self { addr, connector }
+    }
+
+    async fn connect(&self) -> ClientWs {
+        self.connect_to("/").await
+    }
+
+    async fn connect_to(&self, path: &str) -> ClientWs {
+        let tcp = TcpStream::connect(self.addr).await.unwrap();
+        let domain = ServerName::try_from("localhost").unwrap();
+        let tls = self.connector.connect(domain, tcp).await.unwrap();
+        let (ws, _) = client_async(format!("wss://localhost{path}"), tls).await.unwrap();
+        ws
+    }
+}
+
+async fn send_text(ws: &mut ClientWs, text: &str) {
+    ws.send(WsMessage::Text(text.into())).await.unwrap();
+}
+
+async fn expect_text(ws: &mut ClientWs, expected: &str) {
+    let msg = timeout(Duration::from_secs(1), ws.next())
         .await
         .expect("timed out waiting for a reply")
         .expect("connection closed unexpectedly")
@@ -37,8 +93,8 @@ async fn expect_text(ws: &mut WebSocketStream<MaybeTlsStream<TcpStream>>, expect
     assert_eq!(msg, WsMessage::Text(expected.into()));
 }
 
-async fn expect_connection_closed(ws: &mut WebSocketStream<MaybeTlsStream<TcpStream>>) {
-    let msg = tokio::time::timeout(Duration::from_secs(1), ws.next())
+async fn expect_connection_closed(ws: &mut ClientWs) {
+    let msg = timeout(Duration::from_secs(1), ws.next())
         .await
         .expect("timed out waiting for the connection to close");
 
@@ -48,138 +104,89 @@ async fn expect_connection_closed(ws: &mut WebSocketStream<MaybeTlsStream<TcpStr
     );
 }
 
-#[tokio::test]
-async fn connect_command_invokes_controller_and_keeps_connection_open() {
-    let (tx, mut rx) = mpsc::unbounded_channel();
-    let mut controller = MockController::new();
-    controller.expect_connect().times(1).return_once(move |_| {
-        let _ = tx.send(());
-        Ok(())
-    });
-    // The connection is left open when the test ends, so cleanup may or may
-    // not run before the runtime shuts down; either is fine here.
-    controller.expect_disconnect().returning(|| Ok(()));
-
-    let addr = spawn_server(controller).await;
-    let mut ws = connect_client(addr).await;
-
-    ws.send(WsMessage::Text("connect spotiled-esp32.local".into()))
-        .await
-        .unwrap();
-    tokio::time::timeout(Duration::from_secs(1), rx.recv())
-        .await
-        .expect("timed out waiting for controller.connect() to be called")
-        .expect("channel closed before signaling");
-    expect_text(&mut ws, r#"{"ack":"ok"}"#).await;
-
-    // The connection should still be alive: the server keeps reading, so an
-    // unknown command sent afterwards gets a normal error reply rather than
-    // silence from an already-dropped connection.
-    ws.send(WsMessage::Text("unknown".into())).await.unwrap();
-    expect_text(&mut ws, r#"{"error":"Unknown command"}"#).await;
-}
-
-#[tokio::test]
-async fn connect_failure_replies_with_error_and_closes_connection() {
-    let mut controller = MockController::new();
-    controller
-        .expect_connect()
+fn expect_command(
+    processor: &mut MockCommandProcessor,
+    command: &'static str,
+    reply: Result<&'static str, &'static str>,
+) {
+    processor
+        .expect_process()
+        .with(eq(command))
         .times(1)
-        .return_once(|_| Err(SongPipelineError::LEDConnectionError));
-
-    let addr = spawn_server(controller).await;
-    let mut ws = connect_client(addr).await;
-
-    ws.send(WsMessage::Text("connect spotiled-esp32.local".into()))
-        .await
-        .unwrap();
-    expect_text(&mut ws, r#"{"error":"Failed to connect to LED"}"#).await;
-    expect_connection_closed(&mut ws).await;
+        .return_once(move |_| reply.map(str::to_string).map_err(str::to_string));
 }
 
 #[tokio::test]
-async fn disconnect_command_invokes_controller_and_keeps_connection_open() {
-    let (tx, mut rx) = mpsc::unbounded_channel();
-    let mut controller = MockController::new();
-    // Not pinned to a single call: besides the explicit "disconnect"
-    // command, cleanup may also call disconnect() again if the connection
-    // closes before the test ends.
-    controller.expect_disconnect().returning(move || {
-        let _ = tx.send(());
-        Ok(())
-    });
+async fn ok_reply_is_sent_and_connection_stays_open() {
+    let mut processor = MockCommandProcessor::new();
+    expect_command(&mut processor, "first", Ok("reply-1"));
+    expect_command(&mut processor, "second", Ok("reply-2"));
 
-    let addr = spawn_server(controller).await;
-    let mut ws = connect_client(addr).await;
+    let server = TestServer::spawn(processor).await;
+    let mut ws = server.connect().await;
 
-    ws.send(WsMessage::Text("disconnect".into())).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(1), rx.recv())
-        .await
-        .expect("timed out waiting for controller.disconnect() to be called")
-        .expect("channel closed before signaling");
-    expect_text(&mut ws, r#"{"ack":"ok"}"#).await;
+    send_text(&mut ws, "first").await;
+    expect_text(&mut ws, "reply-1").await;
 
-    ws.send(WsMessage::Text("unknown".into())).await.unwrap();
-    expect_text(&mut ws, r#"{"error":"Unknown command"}"#).await;
+    send_text(&mut ws, "second").await;
+    expect_text(&mut ws, "reply-2").await;
 }
 
 #[tokio::test]
-async fn unknown_command_replies_with_error_and_closes_connection() {
-    // No connect expectation: an unknown command must never reach it.
-    let controller = MockController::new();
+async fn err_reply_is_sent_and_connection_closes() {
+    let mut processor = MockCommandProcessor::new();
+    expect_command(&mut processor, "bad", Err("error-reply"));
 
-    let addr = spawn_server(controller).await;
-    let mut ws = connect_client(addr).await;
+    let server = TestServer::spawn(processor).await;
+    let mut ws = server.connect().await;
 
-    ws.send(WsMessage::Text("banana".into())).await.unwrap();
-    expect_text(&mut ws, r#"{"error":"Unknown command"}"#).await;
+    send_text(&mut ws, "bad").await;
+    expect_text(&mut ws, "error-reply").await;
     expect_connection_closed(&mut ws).await;
 }
 
 #[tokio::test]
 async fn new_connection_preempts_a_stale_client_without_closing_it_cleanly() {
-    let mut controller = MockController::new();
-    controller.expect_connect().times(1).return_once(|_| Ok(()));
-    controller.expect_disconnect().returning(|| Ok(()));
+    let mut processor = MockCommandProcessor::new();
+    expect_command(&mut processor, "hello", Ok("hi"));
 
-    let addr = spawn_server(controller).await;
-    let mut stale = connect_client(addr).await;
+    let server = TestServer::spawn(processor).await;
+    let mut stale = server.connect().await;
 
-    // The stale client never sends a close frame and is just left dangling, simulating a
-    // client that vanished (e.g. dropped Wi-Fi) without a clean WebSocket shutdown.
-    let mut newer = connect_client(addr).await;
-    newer
-        .send(WsMessage::Text("connect spotiled-esp32.local".into()))
-        .await
-        .unwrap();
-    expect_text(&mut newer, r#"{"ack":"ok"}"#).await;
+    let mut newer = server.connect().await;
+    send_text(&mut newer, "hello").await;
+    expect_text(&mut newer, "hi").await;
 
-    // The server should have dropped the stale connection in favor of the new one.
     expect_connection_closed(&mut stale).await;
 }
 
 #[tokio::test]
-async fn client_disconnecting_without_explicit_disconnect_command_leaves_controller_connected() {
-    let (tx, mut rx) = mpsc::unbounded_channel::<()>();
-    let mut controller = MockController::new();
-    controller.expect_connect().times(1).return_once(|_| Ok(()));
-    controller.expect_disconnect().returning(move || {
-        let _ = tx.send(());
-        Ok(())
-    });
+async fn server_keeps_serving_after_a_client_disconnects() {
+    let mut processor = MockCommandProcessor::new();
+    expect_command(&mut processor, "hello", Ok("hi"));
 
-    let addr = spawn_server(controller).await;
-    let mut ws = connect_client(addr).await;
+    let server = TestServer::spawn(processor).await;
+    drop(server.connect().await);
 
-    ws.send(WsMessage::Text("connect spotiled-esp32.local".into()))
-        .await
-        .unwrap();
-    expect_text(&mut ws, r#"{"ack":"ok"}"#).await;
-    drop(ws);
+    let mut ws = server.connect().await;
+    send_text(&mut ws, "hello").await;
+    expect_text(&mut ws, "hi").await;
+}
 
-    let signaled = tokio::time::timeout(Duration::from_millis(300), rx.recv()).await;
-    assert!(
-        signaled.is_err(),
-        "controller.disconnect() was called after the client vanished, but should not have been"
-    );
+#[tokio::test]
+async fn pair_path_is_handed_to_pairing_and_closed_afterwards() {
+    let mut processor = MockCommandProcessor::new();
+    expect_command(&mut processor, "hello", Ok("hi"));
+
+    let server = TestServer::spawn_with_pairing(processor, GreetingPairing).await;
+    let mut pair = server.connect_to("/pair").await;
+
+    expect_text(&mut pair, "pairing").await;
+    // Once pairing returns, the server drops the connection instead of keeping it for commands.
+    expect_connection_closed(&mut pair).await;
+
+    // A normal connection still reaches the processor afterwards.
+    let mut ws = server.connect().await;
+    send_text(&mut ws, "hello").await;
+    expect_text(&mut ws, "hi").await;
 }

@@ -9,22 +9,27 @@ mod spotify;
 mod status;
 mod tls_identity;
 
+use anyhow::Context;
 use anyhow::Result;
-use led_socket::WsLedSocket;
+use led_socket::{LogSocket, WsLedSocket};
 use mdns_service::MdnsService;
-use song_pipeline::Pipeline;
 use status::ControllerStatus;
 
 use log::LevelFilter;
 
+use socket2::{Domain, Socket, Type};
 use spotify::ISpotify;
 use spotify::Spotify;
-use socket2::{Domain, Socket, Type};
 use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::net::TcpListener;
+use tokio_rustls::TlsAcceptor;
+
+use crate::pairing::SasPairing;
+use crate::song_pipeline::create_pipeline;
+use crate::tls_identity::IsNew;
 
 fn create_tokio_runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread()
@@ -92,19 +97,43 @@ fn run_controller() -> Result<()> {
     let spotify = Spotify::new();
     let spotify: Arc<dyn ISpotify> = Arc::new(spotify);
 
-    let mut pipeline = Pipeline::<WsLedSocket>::new(spotify);
-
     let instance_name = get_hostname();
     log::info!("{}", instance_name);
 
-    let (tls_acceptor, fingerprint) = tls_identity::load_or_generate(&base.join("data"), &instance_name)?;
+    let (identity, is_new) =
+        tls_identity::load_or_generate_identity(&base.join("data"), &instance_name)
+            .context("failed to load tls identity")?;
+    if let IsNew::YES = is_new {
+        log::warn!("new identity generated, phone will ask for pairing");
+    }
 
     rt.block_on(async {
         let listener = TcpListener::from_std(bind_dual_stack(&cfg.bind_address)?)?;
         let port = listener.local_addr()?.port();
+        let pairing = SasPairing::new(identity.fingerprint);
+
         let _mdns = MdnsService::new("_s-led-controler._tcp", &instance_name, port)?;
 
         status::set(ControllerStatus::Running);
-        pipeline.serve_tls(listener, tls_acceptor, fingerprint).await
+        serve_pipeline(listener, identity.acceptor, pairing, spotify).await;
+        Ok(())
     })
+}
+
+async fn serve_pipeline(
+    listener: TcpListener,
+    acceptor: TlsAcceptor,
+    pairing: SasPairing,
+    spotify: Arc<dyn ISpotify>,
+) {
+    if std::env::var_os("SPOTILED_DRY_RUN").is_some() {
+        log::warn!("dry run: LED colors are only logged");
+        create_pipeline::<LogSocket, _>(listener, acceptor, pairing, spotify)
+            .serve()
+            .await;
+    } else {
+        create_pipeline::<WsLedSocket, _>(listener, acceptor, pairing, spotify)
+            .serve()
+            .await;
+    }
 }

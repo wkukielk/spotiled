@@ -2,25 +2,26 @@ mod command_processor;
 mod pipeline_controller;
 mod song_handler;
 
-use self::command_processor::CommandProcessor;
+use crate::pairing::{Pairing, WsMessageStream};
+
+use self::command_processor::{CommandProcessor, ControllerCommandProcessor};
 use self::pipeline_controller::PipelineController;
 use anyhow::Result;
 use async_trait::async_trait;
 use std::fmt::Debug;
 use std::sync::Arc;
+use std::time::Duration;
+use tokio::time::timeout;
+use tokio_rustls::TlsAcceptor;
 
 use futures_util::{SinkExt, StreamExt};
-use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc;
-use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 
 use super::led_socket::LedSocket;
-use super::pairing;
 use super::spotify::{ISpotify, SpotifyError};
 
 #[derive(thiserror::Error, Debug)]
@@ -47,9 +48,9 @@ pub(crate) enum SongPipelineError {
     Other,
 }
 
-enum LoopStatus {
-    Continue,
-    Break,
+enum ShouldCloseConnection {
+    YES,
+    NO,
 }
 
 #[cfg_attr(test, mockall::automock)]
@@ -65,141 +66,100 @@ pub(crate) trait Controller: Send + Sync {
     async fn display_name(&self) -> Result<Option<String>, SongPipelineError>;
 }
 
-pub struct WsServer<C: Controller> {
-    controller: C,
-    processor: CommandProcessor,
+pub type WSStream = WebSocketStream<TlsStream<TcpStream>>;
+
+pub struct WsServer<C: CommandProcessor, P: Pairing> {
+    processor: C,
+    listener: TcpListener,
+    acceptor: TlsAcceptor,
+    pairing: P,
+    current: Option<WSStream>,
 }
 
-pub type Pipeline<S> = WsServer<PipelineController<S>>;
+enum Event {
+    Message(Option<Result<WsMessage, tokio_tungstenite::tungstenite::Error>>),
+    NewConnection(TcpStream),
+    Error,
+}
 
-impl<S> WsServer<PipelineController<S>>
+impl<C, P> WsServer<C, P>
 where
-    S: LedSocket + 'static,
+    C: CommandProcessor,
+    P: Pairing,
 {
-    pub fn new(spotify: Arc<dyn ISpotify>) -> Self {
+    pub fn new(
+        processor: C,
+        listener: TcpListener,
+        acceptor: TlsAcceptor,
+        pairing: P,
+    ) -> Self {
         Self {
-            controller: PipelineController::new(spotify),
-            processor: CommandProcessor::new(),
+            processor: processor,
+            listener: listener,
+            acceptor: acceptor,
+            pairing: pairing,
+            current: None,
         }
     }
-}
 
-enum Event<S> {
-    Message(Option<Result<WsMessage, tokio_tungstenite::tungstenite::Error>>),
-    NewConnection(Option<WebSocketStream<S>>),
-}
-
-impl<C> WsServer<C>
-where
-    C: Controller,
-{
-    pub async fn serve(&mut self, listener: TcpListener) -> Result<()> {
-        let (tx, rx) = mpsc::channel(8);
-        tokio::spawn(async move {
-            loop {
-                let (stream, _) = match listener.accept().await {
-                    Ok(accepted) => accepted,
-                    Err(err) => {
-                        log::warn!("failed to accept connection: {err}");
-                        break;
-                    }
-                };
-                match tokio_tungstenite::accept_async(stream).await {
-                    Ok(ws) => {
-                        if tx.send(ws).await.is_err() {
-                            break;
+    pub async fn serve(&mut self) {
+        let mut stop: bool = false;
+        while !stop {
+            match self.next_event().await {
+                Event::Message(Some(Ok(message))) => {
+                    if let ShouldCloseConnection::YES = self.handle_message(message).await {
+                        let ws = Self::current(&mut self.current);
+                        if let Err(e) = ws.close(None).await {
+                            log::warn!("socket not closed properly: {e:?}");
                         }
                     }
-                    Err(err) => log::warn!("WebSocket handshake failed: {err}"),
+                }
+                Event::Message(m) => {
+                    log::warn!("weird msg: {m:?}");
+                    self.current = None;
+                }
+                Event::NewConnection(stream) => {
+                    if let Some(ws) = self.handle_new_connection(stream).await {
+                        self.current = Some(ws);
+                    };
+                }
+                Event::Error => {
+                    stop = true;
                 }
             }
-        });
-        self.serve_from(rx).await
+        }
     }
 
-    pub async fn serve_tls(
-        &mut self,
-        listener: TcpListener,
-        tls: TlsAcceptor,
-        fingerprint: [u8; 32],
-    ) -> Result<()> {
-        let (tx, rx) = mpsc::channel(8);
-        tokio::spawn(async move {
-            loop {
-                let (stream, _) = match listener.accept().await {
-                    Ok(accepted) => accepted,
-                    Err(err) => {
-                        log::warn!("failed to accept connection: {err}");
-                        break;
-                    }
-                };
-                let tls = tls.clone();
-                let tx = tx.clone();
-                tokio::spawn(async move {
-                    match tls.accept(stream).await {
-                        Ok(tls_stream) => Self::route_tls_stream(tls_stream, fingerprint, tx).await,
-                        Err(err) => log::warn!("TLS handshake failed: {err}"),
-                    }
-                });
-            }
-        });
-        self.serve_from(rx).await
+    async fn handle_new_connection(&mut self, stream: TcpStream) -> Option<WSStream> {
+        let tls_stream = self.do_handshake(stream).await?;
+        let (mut ws, path) = Self::do_upgrade(tls_stream).await?;
+        if path == "/pair" {
+            let mut stream = WsMessageStream::new(&mut ws);
+            self.pairing.run(&mut stream).await;
+            None
+        } else {
+            Some(ws)
+        }
     }
 
-    async fn route_tls_stream(
-        stream: TlsStream<TcpStream>,
-        fingerprint: [u8; 32],
-        tx: mpsc::Sender<WebSocketStream<TlsStream<TcpStream>>>,
-    ) {
+    async fn do_upgrade(tls_stream: TlsStream<TcpStream>) -> Option<(WSStream, String)> {
         let mut path = String::new();
         let callback = |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
             path = req.uri().path().to_string();
             Ok(resp)
         };
-
-        match tokio_tungstenite::accept_hdr_async(stream, callback).await {
-            Ok(ws) if path == "/pair" => pairing::run_pairing(ws, fingerprint).await,
-            Ok(ws) => {
-                let _ = tx.send(ws).await;
-            }
-            Err(err) => log::warn!("WebSocket handshake failed: {err}"),
-        }
+        let upgrade = tokio_tungstenite::accept_hdr_async(tls_stream, callback);
+        let ws = timeout(Duration::from_secs(3), upgrade)
+            .await
+            .inspect_err(|_| log::warn!("websocket upgrade timed out"))
+            .ok()?
+            .ok()?;
+        Some((ws, path))
     }
 
-    async fn serve_from<S>(&mut self, mut new_connections: mpsc::Receiver<WebSocketStream<S>>) -> Result<()>
-    where
-        S: AsyncRead + AsyncWrite + Unpin,
-    {
-        let mut current: Option<WebSocketStream<S>> = None;
-
-        loop {
-            match Self::next_event(&mut current, &mut new_connections).await {
-                Event::Message(Some(Ok(message))) => {
-                    let ws = current.as_mut().expect("message implies an active connection");
-                    if let LoopStatus::Break = self.handle_message(message, ws).await {
-                        current = None;
-                    }
-                }
-                Event::Message(_) => {
-                    current = None;
-                }
-                Event::NewConnection(Some(ws)) => {
-                    Self::accept_new_connection(ws, &mut current);
-                }
-                Event::NewConnection(None) => return Ok(()),
-            }
-        }
-    }
-
-    async fn next_event<S>(
-        current: &mut Option<WebSocketStream<S>>,
-        new_connections: &mut mpsc::Receiver<WebSocketStream<S>>,
-    ) -> Event<S>
-    where
-        S: AsyncRead + AsyncWrite + Unpin,
-    {
+    async fn next_event(&mut self) -> Event {
         let next_message = async {
-            match current.as_mut() {
+            match self.current.as_mut() {
                 Some(ws) => ws.next().await,
                 None => std::future::pending().await,
             }
@@ -207,35 +167,62 @@ where
 
         tokio::select! {
             message = next_message => Event::Message(message),
-            connection = new_connections.recv() => Event::NewConnection(connection),
+            connection = Self::accept(&self.listener) =>
+                connection.map_or(Event::Error, Event::NewConnection),
         }
     }
 
-    fn accept_new_connection<S>(ws: WebSocketStream<S>, current: &mut Option<WebSocketStream<S>>) {
-        if current.is_some() {
-            log::info!("New client connected, replacing previous session");
-        }
-        *current = Some(ws);
+    async fn do_handshake(&mut self, stream: TcpStream) -> Option<TlsStream<TcpStream>> {
+        let acceptor = self.acceptor.clone();
+        timeout(Duration::from_secs(3), acceptor.accept(stream))
+            .await
+            .ok()
+            .and_then(|r| r.ok())
     }
 
-    async fn handle_message<S>(&mut self, msg: WsMessage, ws: &mut WebSocketStream<S>) -> LoopStatus
-    where
-        S: AsyncRead + AsyncWrite + Unpin,
-    {
+    async fn accept(listener: &TcpListener) -> Option<TcpStream> {
+        let conn = listener.accept().await;
+        conn.inspect_err(|e| log::error!("accept err: {e}"))
+            .ok()
+            .map(|(stream, _addr)| stream)
+    }
+
+    async fn handle_message(&mut self, msg: WsMessage) -> ShouldCloseConnection {
+        let ws = Self::current(&mut self.current);
         match msg {
             WsMessage::Text(command) => {
-                let (reply, status) =
-                    match self.processor.process(&mut self.controller, &command).await {
-                        Ok(reply) => (reply, LoopStatus::Continue),
-                        Err(reply) => (reply, LoopStatus::Break),
-                    };
-                let _ = ws.send(WsMessage::Text(reply.into())).await;
+                let (reply, status) = match self.processor.process(&command).await {
+                    Ok(reply) => (reply, ShouldCloseConnection::NO),
+                    Err(reply) => (reply, ShouldCloseConnection::YES),
+                };
+                if let Err(e) = ws.send(WsMessage::Text(reply.into())).await {
+                    log::debug!("{e}");
+                    return ShouldCloseConnection::YES;
+                };
                 status
             }
-            WsMessage::Close(_) => LoopStatus::Break,
-            _ => LoopStatus::Continue,
+            WsMessage::Close(_) => ShouldCloseConnection::YES,
+            _ => ShouldCloseConnection::NO,
         }
     }
+
+    fn current(ws: &mut Option<WSStream>) -> &mut WSStream {
+        ws.as_mut().expect("current socket expected")
+    }
+}
+
+pub fn create_pipeline<S, P>(
+    listener: TcpListener,
+    acceptor: TlsAcceptor,
+    pairing: P,
+    spotify: Arc<dyn ISpotify>,
+) -> WsServer<ControllerCommandProcessor<PipelineController<S>>, P>
+where
+    S: LedSocket + 'static,
+    P: Pairing,
+{
+    let processor = ControllerCommandProcessor::new(PipelineController::new(spotify));
+    WsServer::new(processor, listener, acceptor, pairing)
 }
 
 #[cfg(test)]

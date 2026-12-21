@@ -15,11 +15,8 @@ test_two_clients() {
     [ "$status_former" -ne 0 ] && [ "$status_later" -eq 0 ]
 }
 
-connect; one_client_err=$?
 if connect; then status="OK"; else status="FAIL"; fi
 echo "one client:  $status"
 
-test_two_clients; preempt_client=$?
-connect; one_client_err=$?
-if connect; then status="OK"; else status="FAIL"; fi
+if test_two_clients; then status="OK"; else status="FAIL"; fi
 echo "two clients:  $status"
