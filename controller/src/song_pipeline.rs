@@ -2,30 +2,30 @@ mod command_processor;
 mod pipeline_controller;
 mod song_handler;
 
-use crate::pairing::{Pairing, WsMessageStream};
+pub use self::command_processor::{CommandProcessor, ControllerCommandProcessor};
+pub use self::pipeline_controller::PipelineController;
 
-use self::command_processor::{CommandProcessor, ControllerCommandProcessor};
-use self::pipeline_controller::PipelineController;
+use crate::led_socket::LedSocket;
+use crate::pairing::{Pairing, WsMessageStream};
+use crate::spotify::{ISpotify, SpotifyError};
+
 use anyhow::Result;
 use async_trait::async_trait;
 use std::fmt::Debug;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::timeout;
-use tokio_rustls::TlsAcceptor;
 
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 
-use super::led_socket::LedSocket;
-use super::spotify::{ISpotify, SpotifyError};
-
 #[derive(thiserror::Error, Debug)]
-pub(crate) enum SongPipelineError {
+pub enum SongPipelineError {
     #[error("Track has no cover")]
     NoCover,
     #[error("Failed to connect to LED")]
@@ -55,7 +55,7 @@ enum ShouldCloseConnection {
 
 #[cfg_attr(test, mockall::automock)]
 #[async_trait]
-pub(crate) trait Controller: Send + Sync {
+pub trait Controller: Send + Sync {
     async fn connect(&mut self, hostname: &str) -> Result<(), SongPipelineError>;
     async fn authorize(
         &mut self,
@@ -87,12 +87,7 @@ where
     C: CommandProcessor,
     P: Pairing,
 {
-    pub fn new(
-        processor: C,
-        listener: TcpListener,
-        acceptor: TlsAcceptor,
-        pairing: P,
-    ) -> Self {
+    pub fn new(processor: C, listener: TcpListener, acceptor: TlsAcceptor, pairing: P) -> Self {
         Self {
             processor: processor,
             listener: listener,

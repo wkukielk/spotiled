@@ -1,25 +1,18 @@
-mod config;
-mod dom_color;
-mod gui;
-mod led_socket;
-mod mdns_service;
-mod pairing;
-mod song_pipeline;
-mod spotify;
-mod status;
-mod tls_identity;
-
 use anyhow::Context;
 use anyhow::Result;
-use led_socket::{LogSocket, WsLedSocket};
-use mdns_service::MdnsService;
-use status::ControllerStatus;
+use controller::led_socket::{LogSocket, WsLedSocket};
+use controller::mdns_service::MdnsService;
+use controller::status::ControllerStatus;
+use controller::status;
+use controller::config;
+use controller::gui;
+use controller::tls_identity::load_or_generate_identity;
 
 use log::LevelFilter;
 
 use socket2::{Domain, Socket, Type};
-use spotify::ISpotify;
-use spotify::Spotify;
+use controller::spotify::ISpotify;
+use controller::spotify::Spotify;
 use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -27,9 +20,9 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
-use crate::pairing::SasPairing;
-use crate::song_pipeline::create_pipeline;
-use crate::tls_identity::IsNew;
+use controller::pairing::SasPairing;
+use controller::song_pipeline::create_pipeline;
+use controller::tls_identity::IsNew;
 
 fn create_tokio_runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread()
@@ -101,7 +94,7 @@ fn run_controller() -> Result<()> {
     log::info!("{}", instance_name);
 
     let (identity, is_new) =
-        tls_identity::load_or_generate_identity(&base.join("data"), &instance_name)
+        load_or_generate_identity(&base.join("data"), &instance_name)
             .context("failed to load tls identity")?;
     if let IsNew::YES = is_new {
         log::warn!("new identity generated, phone will ask for pairing");

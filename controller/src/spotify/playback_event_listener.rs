@@ -21,7 +21,7 @@ impl PlaybackEventListener {
 
     pub async fn run(mut self, handler: &mut impl PlaybackEventHandler) {
         while let Some(msg) = self.stream.next().await {
-            let mapped_msg = msg.map_err(SpotifyError::Librespot);
+            let mapped_msg = msg.map_err(|e| SpotifyError::Librespot(e.to_string()));
             handler.on_song_changed(mapped_msg).await;
         }
     }

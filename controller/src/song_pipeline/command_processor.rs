@@ -4,11 +4,11 @@ use std::iter::Iterator;
 
 #[cfg_attr(test, mockall::automock)]
 #[async_trait]
-pub(crate) trait CommandProcessor: Send {
+pub trait CommandProcessor: Send {
     async fn process(&mut self, command: &str) -> Result<String, String>;
 }
 
-pub(crate) struct ControllerCommandProcessor<C: Controller> {
+pub struct ControllerCommandProcessor<C: Controller> {
     controller: C
 }
 

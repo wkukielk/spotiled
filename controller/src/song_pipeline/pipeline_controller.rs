@@ -10,6 +10,7 @@ use tokio::task::JoinHandle;
 use super::Controller;
 use super::SongPipelineError;
 use super::song_handler::{DftCoverFetcher, SongHandler};
+
 use crate::dom_color::StdJPEGDecoder;
 use crate::led_socket::LedSocket;
 use crate::spotify::ISpotify;
@@ -38,7 +39,7 @@ impl Drop for ActiveSession {
     }
 }
 
-pub(crate) struct PipelineController<S: LedSocket> {
+pub struct PipelineController<S: LedSocket> {
     spotify: Arc<dyn ISpotify>,
     active: Option<ActiveSession>,
     _socket: PhantomData<S>,

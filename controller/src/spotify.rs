@@ -23,8 +23,8 @@ use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum SpotifyError {
-    #[error("Spotify internal error: {0}")]
-    Librespot(#[from] LibrespotError),
+    #[error("Librespot internal error: {0}")]
+    Librespot(String),
 
     #[error("Failed to exchange authorization code for access token: {0}")]
     AuthExchange(String),
@@ -34,6 +34,12 @@ pub enum SpotifyError {
 
     #[error("Failed to parse Spotify profile response: {0}")]
     ProfileParse(#[from] serde_json::Error),
+}
+
+impl From<LibrespotError> for SpotifyError {
+    fn from(e: LibrespotError) -> Self {
+        Self::Librespot(e.to_string())
+    }
 }
 
 const CACHE_PATH: &str = ".cache";

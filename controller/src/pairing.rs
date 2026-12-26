@@ -50,17 +50,17 @@ enum PairingMessage {
 
 #[cfg_attr(test, mockall::automock)]
 #[async_trait]
-pub(crate) trait MessageStream: Send + Sync {
+pub trait MessageStream: Send + Sync {
     async fn next(&mut self) -> Option<String>;
     async fn close(&mut self) -> Result<()>;
     async fn send(&mut self, msg: &str) -> Result<()>;
 }
 
-pub(crate) type DynMessageStream<'a> = dyn MessageStream + 'a;
+pub type DynMessageStream<'a> = dyn MessageStream + 'a;
 
 #[cfg_attr(test, mockall::automock)]
 #[async_trait]
-pub(crate) trait Pairing: Send + Sync {
+pub trait Pairing: Send + Sync {
     async fn run<'a>(&self, ws: &'a mut DynMessageStream<'a>);
 }
 
