@@ -6,7 +6,8 @@ pub use self::command_processor::{CommandProcessor, ControllerCommandProcessor};
 pub use self::pipeline_controller::PipelineController;
 
 use crate::led_socket::LedSocket;
-use crate::pairing::{Pairing, WsMessageStream};
+use crate::message_stream::{MessageStream, WsMessageStream};
+use crate::pairing::Pairing;
 use crate::spotify::{ISpotify, SpotifyError};
 
 use anyhow::Result;
@@ -16,12 +17,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::timeout;
 
-use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
-use tokio_tungstenite::WebSocketStream;
-use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 
 #[derive(thiserror::Error, Debug)]
@@ -66,18 +64,19 @@ pub trait Controller: Send + Sync {
     async fn display_name(&self) -> Result<Option<String>, SongPipelineError>;
 }
 
-pub type WSStream = WebSocketStream<TlsStream<TcpStream>>;
+type ClientStream = WsMessageStream<TlsStream<TcpStream>>;
 
 pub struct WsServer<C: CommandProcessor, P: Pairing> {
     processor: C,
     listener: TcpListener,
     acceptor: TlsAcceptor,
     pairing: P,
-    current: Option<WSStream>,
+    current: Option<ClientStream>,
 }
 
 enum Event {
-    Message(Option<Result<WsMessage, tokio_tungstenite::tungstenite::Error>>),
+    Command(String),
+    Disconnected,
     NewConnection(TcpStream),
     Error,
 }
@@ -101,21 +100,18 @@ where
         let mut stop: bool = false;
         while !stop {
             match self.next_event().await {
-                Event::Message(Some(Ok(message))) => {
-                    if let ShouldCloseConnection::YES = self.handle_message(message).await {
-                        let ws = Self::current(&mut self.current);
-                        if let Err(e) = ws.close(None).await {
-                            log::warn!("socket not closed properly: {e:?}");
-                        }
+                Event::Command(command) => {
+                    if let ShouldCloseConnection::YES = self.handle_command(&command).await {
+                        self.close_current().await;
                     }
                 }
-                Event::Message(m) => {
-                    log::warn!("weird msg: {m:?}");
+                Event::Disconnected => {
+                    self.close_current().await;
                     self.current = None;
                 }
                 Event::NewConnection(stream) => {
-                    if let Some(ws) = self.handle_new_connection(stream).await {
-                        self.current = Some(ws);
+                    if let Some(client) = self.handle_new_connection(stream).await {
+                        self.current = Some(client);
                     };
                 }
                 Event::Error => {
@@ -125,19 +121,18 @@ where
         }
     }
 
-    async fn handle_new_connection(&mut self, stream: TcpStream) -> Option<WSStream> {
+    async fn handle_new_connection(&mut self, stream: TcpStream) -> Option<ClientStream> {
         let tls_stream = self.do_handshake(stream).await?;
-        let (mut ws, path) = Self::do_upgrade(tls_stream).await?;
+        let (mut client, path) = Self::do_upgrade(tls_stream).await?;
         if path == "/pair" {
-            let mut stream = WsMessageStream::new(&mut ws);
-            self.pairing.run(&mut stream).await;
+            self.pairing.run(&mut client).await;
             None
         } else {
-            Some(ws)
+            Some(client)
         }
     }
 
-    async fn do_upgrade(tls_stream: TlsStream<TcpStream>) -> Option<(WSStream, String)> {
+    async fn do_upgrade(tls_stream: TlsStream<TcpStream>) -> Option<(ClientStream, String)> {
         let mut path = String::new();
         let callback = |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
             path = req.uri().path().to_string();
@@ -149,19 +144,19 @@ where
             .inspect_err(|_| log::warn!("websocket upgrade timed out"))
             .ok()?
             .ok()?;
-        Some((ws, path))
+        Some((WsMessageStream::new(ws), path))
     }
 
     async fn next_event(&mut self) -> Event {
-        let next_message = async {
+        let next_command = async {
             match self.current.as_mut() {
-                Some(ws) => ws.next().await,
+                Some(client) => client.next().await,
                 None => std::future::pending().await,
             }
         };
 
         tokio::select! {
-            message = next_message => Event::Message(message),
+            command = next_command => command.map_or(Event::Disconnected, Event::Command),
             connection = Self::accept(&self.listener) =>
                 connection.map_or(Event::Error, Event::NewConnection),
         }
@@ -182,27 +177,26 @@ where
             .map(|(stream, _addr)| stream)
     }
 
-    async fn handle_message(&mut self, msg: WsMessage) -> ShouldCloseConnection {
-        let ws = Self::current(&mut self.current);
-        match msg {
-            WsMessage::Text(command) => {
-                let (reply, status) = match self.processor.process(&command).await {
-                    Ok(reply) => (reply, ShouldCloseConnection::NO),
-                    Err(reply) => (reply, ShouldCloseConnection::YES),
-                };
-                if let Err(e) = ws.send(WsMessage::Text(reply.into())).await {
-                    log::debug!("{e}");
-                    return ShouldCloseConnection::YES;
-                };
-                status
-            }
-            WsMessage::Close(_) => ShouldCloseConnection::YES,
-            _ => ShouldCloseConnection::NO,
+    async fn handle_command(&mut self, command: &str) -> ShouldCloseConnection {
+        let (reply, status) = match self.processor.process(command).await {
+            Ok(reply) => (reply, ShouldCloseConnection::NO),
+            Err(reply) => (reply, ShouldCloseConnection::YES),
+        };
+        if let Err(e) = Self::current(&mut self.current).send(&reply).await {
+            log::debug!("{e:#}");
+            return ShouldCloseConnection::YES;
+        };
+        status
+    }
+
+    async fn close_current(&mut self) {
+        if let Err(e) = Self::current(&mut self.current).close().await {
+            log::debug!("socket not closed properly: {e:#}");
         }
     }
 
-    fn current(ws: &mut Option<WSStream>) -> &mut WSStream {
-        ws.as_mut().expect("current socket expected")
+    fn current(client: &mut Option<ClientStream>) -> &mut ClientStream {
+        client.as_mut().expect("current socket expected")
     }
 }
 

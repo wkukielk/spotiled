@@ -1,16 +1,19 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use futures_util::{SinkExt, StreamExt};
 use mockall::predicate::eq;
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, RootCertStore, ServerConfig};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream as ClientTlsStream;
-use tokio_tungstenite::client_async;
+use tokio_tungstenite::tungstenite::Message as WsMessage;
+use tokio_tungstenite::{WebSocketStream, client_async};
 
 use super::command_processor::MockCommandProcessor;
 use super::*;
-use crate::pairing::{DynMessageStream, MockPairing};
+use crate::message_stream::DynMessageStream;
+use crate::pairing::MockPairing;
 use crate::tls_identity;
 
 type ClientWs = WebSocketStream<ClientTlsStream<TcpStream>>;

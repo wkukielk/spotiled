@@ -3,6 +3,7 @@ pub mod dom_color;
 pub mod gui;
 pub mod led_socket;
 pub mod mdns_service;
+pub mod message_stream;
 pub mod pairing;
 pub mod song_pipeline;
 pub mod spotify;

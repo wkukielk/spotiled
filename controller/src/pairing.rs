@@ -3,16 +3,13 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::time::timeout;
 use async_trait::async_trait;
-use tokio_tungstenite::WebSocketStream;
-use tokio_tungstenite::tungstenite::Message as WsMessage;
 use x25519_dalek::{EphemeralSecret, PublicKey};
 
+use crate::message_stream::{DynMessageStream, MessageStream};
 use crate::status::{self, ControllerStatus};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -50,51 +47,8 @@ enum PairingMessage {
 
 #[cfg_attr(test, mockall::automock)]
 #[async_trait]
-pub trait MessageStream: Send + Sync {
-    async fn next(&mut self) -> Option<String>;
-    async fn close(&mut self) -> Result<()>;
-    async fn send(&mut self, msg: &str) -> Result<()>;
-}
-
-pub type DynMessageStream<'a> = dyn MessageStream + 'a;
-
-#[cfg_attr(test, mockall::automock)]
-#[async_trait]
 pub trait Pairing: Send + Sync {
     async fn run<'a>(&self, ws: &'a mut DynMessageStream<'a>);
-}
-
-pub(crate) struct WsMessageStream<'a, S> {
-    ws: &'a mut WebSocketStream<S>
-}
-
-impl <'a, S> WsMessageStream<'a, S> {
-    pub fn new(ws: &'a mut WebSocketStream<S>) -> Self {
-        Self{ws}
-    }
-}
-
-#[async_trait]
-impl<'a, S> MessageStream for WsMessageStream<'a, S>
-where
-    S: AsyncRead + AsyncWrite + Unpin + Send + Sync,
-{
-    async fn next(&mut self) -> Option<String> {
-        loop {
-            match self.ws.next().await {
-                Some(Ok(WsMessage::Text(text))) => return Some(text.to_string()),
-                Some(Ok(WsMessage::Close(_))) | None => return None,
-                Some(Ok(_)) => continue,
-                Some(Err(_)) => return None,
-            }
-        }
-    }
-    async fn close(&mut self) -> Result<()> {
-        self.ws.close(None).await.context("failed ws close")
-    }
-    async fn send(&mut self, msg: &str) -> Result<()> {
-        self.ws.send(WsMessage::text(msg)).await.context("failed ws send")
-    }
 }
 
 pub struct SasPairing {
