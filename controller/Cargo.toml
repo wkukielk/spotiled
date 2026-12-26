@@ -45,6 +45,5 @@ cxx-build = "1.0.194"
 
 [dev-dependencies]
 mockall = "0.14.0"
-serial_test = "4.0.1"
 tempfile = "3.27.0"
 wiremock = "0.6.5"

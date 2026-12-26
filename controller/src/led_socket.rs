@@ -14,7 +14,10 @@ pub trait LedSocket: Sized + Send + Sync {
 }
 
 fn fade_message(rgb: &Rgb) -> String {
-    format!(r#"{{"cmd":"fade","r":{},"g":{},"b":{}}}"#, rgb.r, rgb.g, rgb.b)
+    format!(
+        r#"{{"cmd":"fade","r":{},"g":{},"b":{}}}"#,
+        rgb.r, rgb.g, rgb.b
+    )
 }
 
 pub struct WsLedSocket {

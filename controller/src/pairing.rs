@@ -1,16 +1,15 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use async_trait::async_trait;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::time::timeout;
-use async_trait::async_trait;
 use x25519_dalek::{EphemeralSecret, PublicKey};
 
 use crate::message_stream::{DynMessageStream, MessageStream};
-use crate::status::{self, ControllerStatus};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 const CONFIRM_TIMEOUT: Duration = Duration::from_secs(60);
@@ -51,30 +50,42 @@ pub trait Pairing: Send + Sync {
     async fn run<'a>(&self, ws: &'a mut DynMessageStream<'a>);
 }
 
-pub struct SasPairing {
-    cert_fp: [u8; 32]
+#[cfg_attr(test, mockall::automock)]
+pub trait SasListener: Send + Sync {
+    fn on_sas_computed(&self, sas: &str);
+    fn on_pairing_success(&self);
+    fn on_pairing_fail(&self, reason: &str);
 }
 
-impl SasPairing {
-    pub fn new(cert_fp: [u8; 32]) -> Self {
-        Self{cert_fp: cert_fp}
+pub struct SasPairing<L: SasListener> {
+    cert_fp: [u8; 32],
+    listener: L,
+}
+
+impl<L: SasListener> SasPairing<L> {
+    pub fn new(cert_fp: [u8; 32], listener: L) -> Self {
+        Self { cert_fp, listener }
     }
 }
 
 #[async_trait]
-impl Pairing for SasPairing {
+impl<L: SasListener> Pairing for SasPairing<L> {
     async fn run<'a>(&self, ws: &'a mut DynMessageStream<'a>) {
-        if let Err(err) = run_pairing_inner(ws, self.cert_fp).await {
-            log::warn!("pairing attempt failed: {err:#}");
+        match run_pairing_inner(ws, self.cert_fp, &self.listener).await {
+            Ok(()) => self.listener.on_pairing_success(),
+            Err(err) => self.listener.on_pairing_fail(&format!("{err:#}")),
         }
-        status::set(ControllerStatus::Running);
         if let Err(err) = ws.close().await {
             log::warn!("ws wasn't closed: {err:#}");
         }
     }
 }
 
-async fn run_pairing_inner<'a>(ws: &mut dyn MessageStream, cert_fp: [u8; 32]) -> Result<()> {
+async fn run_pairing_inner(
+    ws: &mut dyn MessageStream,
+    cert_fp: [u8; 32],
+    listener: &dyn SasListener,
+) -> Result<()> {
     let client_commit = timeout(HANDSHAKE_TIMEOUT, recv_commit(ws))
         .await
         .context("timed out waiting for client commit")??;
@@ -104,21 +115,17 @@ async fn run_pairing_inner<'a>(ws: &mut dyn MessageStream, cert_fp: [u8; 32]) ->
         shared.as_bytes(),
         &cert_fp,
     );
-    log::info!("Pairing requested. Verification code: {sas}");
-    status::set(ControllerStatus::Pairing { sas });
+    listener.on_sas_computed(&sas);
 
     let confirmed = timeout(CONFIRM_TIMEOUT, recv_confirm(ws))
         .await
         .context("timed out waiting for pairing confirmation")??;
 
-    if confirmed {
-        send_json(ws, &serde_json::json!({ "type": "paired" })).await?;
-        log::info!("Pairing confirmed.");
-    } else {
+    if !confirmed {
         send_json(ws, &serde_json::json!({ "type": "rejected" })).await?;
-        log::info!("Pairing rejected by client.");
+        bail!("rejected by client");
     }
-    Ok(())
+    send_json(ws, &serde_json::json!({ "type": "paired" })).await
 }
 
 async fn recv_commit(ws: &mut dyn MessageStream) -> Result<[u8; 32]> {

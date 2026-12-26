@@ -14,9 +14,7 @@ async fn connect_passes_hostname_and_returns_ack_json() {
         .return_once(|_| Ok(()));
 
     let mut processor = ControllerCommandProcessor::new(controller);
-    let result = processor
-        .process("connect spotiled-esp32.local")
-        .await;
+    let result = processor.process("connect spotiled-esp32.local").await;
 
     assert_eq!(result, Ok(r#"{"ack":"ok"}"#.to_string()));
 }
@@ -30,9 +28,7 @@ async fn connect_failure_returns_error_json() {
         .return_once(|_| Err(SongPipelineError::LEDConnectionError));
 
     let mut processor = ControllerCommandProcessor::new(controller);
-    let result = processor
-        .process("connect spotiled-esp32.local")
-        .await;
+    let result = processor.process("connect spotiled-esp32.local").await;
 
     assert_eq!(
         result,
@@ -77,9 +73,7 @@ async fn authorize_passes_code_and_verifier_and_returns_ack_json() {
         .return_once(|_, _| Ok(()));
 
     let mut processor = ControllerCommandProcessor::new(controller);
-    let result = processor
-        .process("authorize auth-code code-verifier")
-        .await;
+    let result = processor.process("authorize auth-code code-verifier").await;
 
     assert_eq!(result, Ok(r#"{"ack":"ok"}"#.to_string()));
 }
@@ -93,9 +87,7 @@ async fn authorize_failure_returns_error_json() {
         .return_once(|_, _| Err(SongPipelineError::SpotifyError(SpotifyError::NoCache)));
 
     let mut processor = ControllerCommandProcessor::new(controller);
-    let result = processor
-        .process("authorize auth-code code-verifier")
-        .await;
+    let result = processor.process("authorize auth-code code-verifier").await;
 
     assert_eq!(result, Err(r#"{"error":"Spotify error"}"#.to_string()));
 }
@@ -105,9 +97,7 @@ async fn authorize_without_verifier_returns_error_json_without_touching_controll
     let mut controller = MockController::new();
 
     let mut processor = ControllerCommandProcessor::new(controller);
-    let result = processor
-        .process("authorize auth-code")
-        .await;
+    let result = processor.process("authorize auth-code").await;
 
     assert_eq!(
         result,

@@ -77,7 +77,9 @@ impl TestServer {
         let tcp = TcpStream::connect(self.addr).await.unwrap();
         let domain = ServerName::try_from("localhost").unwrap();
         let tls = self.connector.connect(domain, tcp).await.unwrap();
-        let (ws, _) = client_async(format!("wss://localhost{path}"), tls).await.unwrap();
+        let (ws, _) = client_async(format!("wss://localhost{path}"), tls)
+            .await
+            .unwrap();
         ws
     }
 }

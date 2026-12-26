@@ -1,7 +1,7 @@
 use super::*;
 use crate::message_stream::WsMessageStream;
-use crate::status::{self, ControllerStatus};
-use serial_test::serial;
+use mockall::predicate::eq;
+use tokio::sync::oneshot;
 use tokio_tungstenite::{accept_async, client_async};
 
 fn cert_fp() -> [u8; 32] {
@@ -40,18 +40,22 @@ fn compute_sas_is_six_grouped_digits() {
 /// Runs `SasPairing` as the server over an in-memory duplex stream, returning the stream the
 /// test controls as the "client" — so each test can play out its own wire sequence without a
 /// real TCP connection.
-async fn spawn_pair() -> (
+async fn spawn_pair(
+    listener: MockSasListener,
+) -> (
     WsMessageStream<tokio::io::DuplexStream>,
     tokio::task::JoinHandle<()>,
 ) {
     let (client_io, server_io) = tokio::io::duplex(8192);
     let handle = tokio::spawn(async move {
         let ws = accept_async(server_io).await.unwrap();
-        SasPairing::new(cert_fp())
+        SasPairing::new(cert_fp(), listener)
             .run(&mut WsMessageStream::new(ws))
             .await;
     });
-    let (client_ws, _) = client_async("ws://localhost/pair", client_io).await.unwrap();
+    let (client_ws, _) = client_async("ws://localhost/pair", client_io)
+        .await
+        .unwrap();
     (WsMessageStream::new(client_ws), handle)
 }
 
@@ -83,20 +87,29 @@ async fn handshake(ws: &mut dyn MessageStream) -> ([u8; 32], [u8; 32], [u8; 32])
 }
 
 #[tokio::test]
-#[serial]
 async fn confirming_completes_pairing() {
-    let (mut ws, handle) = spawn_pair().await;
+    let (sas_tx, sas_rx) = oneshot::channel();
+    let mut listener = MockSasListener::new();
+    listener
+        .expect_on_sas_computed()
+        .times(1)
+        .return_once(move |sas| sas_tx.send(sas.to_string()).unwrap());
+    listener
+        .expect_on_pairing_success()
+        .times(1)
+        .return_const(());
+
+    let (mut ws, handle) = spawn_pair(listener).await;
     let (client_pub, server_pub, shared) = handshake(&mut ws).await;
 
-    let expected_sas = compute_sas(&client_pub, &server_pub, &shared, &cert_fp());
-    let expected_status = ControllerStatus::Pairing { sas: expected_sas };
-    timeout(Duration::from_secs(1), async {
-        while status::get() != expected_status {
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
-    })
-    .await
-    .expect("server never published the pairing SAS");
+    let sas = timeout(Duration::from_secs(1), sas_rx)
+        .await
+        .expect("server never reported the pairing SAS")
+        .unwrap();
+    assert_eq!(
+        sas,
+        compute_sas(&client_pub, &server_pub, &shared, &cert_fp())
+    );
 
     send_json(&mut ws, &serde_json::json!({ "type": "confirm" }))
         .await
@@ -106,13 +119,19 @@ async fn confirming_completes_pairing() {
     assert_eq!(reply, r#"{"type":"paired"}"#);
 
     handle.await.unwrap();
-    assert_eq!(status::get(), ControllerStatus::Running);
 }
 
 #[tokio::test]
-#[serial]
 async fn rejecting_replies_rejected() {
-    let (mut ws, handle) = spawn_pair().await;
+    let mut listener = MockSasListener::new();
+    listener.expect_on_sas_computed().times(1).return_const(());
+    listener
+        .expect_on_pairing_fail()
+        .with(eq("rejected by client"))
+        .times(1)
+        .return_const(());
+
+    let (mut ws, handle) = spawn_pair(listener).await;
     handshake(&mut ws).await;
 
     send_json(&mut ws, &serde_json::json!({ "type": "reject" }))
@@ -123,12 +142,14 @@ async fn rejecting_replies_rejected() {
     assert_eq!(reply, r#"{"type":"rejected"}"#);
 
     handle.await.unwrap();
-    assert_eq!(status::get(), ControllerStatus::Running);
 }
 
 #[tokio::test]
 async fn revealing_a_key_that_does_not_match_the_commitment_aborts_the_connection() {
-    let (mut ws, handle) = spawn_pair().await;
+    let mut listener = MockSasListener::new();
+    listener.expect_on_pairing_fail().times(1).return_const(());
+
+    let (mut ws, handle) = spawn_pair(listener).await;
 
     let secret = EphemeralSecret::random();
     let committed_pub = PublicKey::from(&secret);

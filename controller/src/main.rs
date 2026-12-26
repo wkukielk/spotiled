@@ -1,18 +1,18 @@
 use anyhow::Context;
 use anyhow::Result;
-use controller::led_socket::{LogSocket, WsLedSocket};
-use controller::mdns_service::MdnsService;
-use controller::status::ControllerStatus;
-use controller::status;
 use controller::config;
 use controller::gui;
+use controller::led_socket::{LogSocket, WsLedSocket};
+use controller::mdns_service::MdnsService;
+use controller::status;
+use controller::status::ControllerStatus;
 use controller::tls_identity::load_or_generate_identity;
 
 use log::LevelFilter;
 
-use socket2::{Domain, Socket, Type};
 use controller::spotify::ISpotify;
 use controller::spotify::Spotify;
+use socket2::{Domain, Socket, Type};
 use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -20,9 +20,30 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
-use controller::pairing::SasPairing;
+use controller::pairing::{Pairing, SasListener, SasPairing};
 use controller::song_pipeline::create_pipeline;
 use controller::tls_identity::IsNew;
+
+struct StatusSasListener;
+
+impl SasListener for StatusSasListener {
+    fn on_sas_computed(&self, sas: &str) {
+        log::info!("Pairing requested. Verification code: {sas}");
+        status::set(ControllerStatus::Pairing {
+            sas: sas.to_string(),
+        });
+    }
+
+    fn on_pairing_success(&self) {
+        log::info!("Pairing confirmed.");
+        status::set(ControllerStatus::Running);
+    }
+
+    fn on_pairing_fail(&self, reason: &str) {
+        log::warn!("Pairing failed: {reason}");
+        status::set(ControllerStatus::Running);
+    }
+}
 
 fn create_tokio_runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread()
@@ -93,9 +114,8 @@ fn run_controller() -> Result<()> {
     let instance_name = get_hostname();
     log::info!("{}", instance_name);
 
-    let (identity, is_new) =
-        load_or_generate_identity(&base.join("data"), &instance_name)
-            .context("failed to load tls identity")?;
+    let (identity, is_new) = load_or_generate_identity(&base.join("data"), &instance_name)
+        .context("failed to load tls identity")?;
     if let IsNew::YES = is_new {
         log::warn!("new identity generated, phone will ask for pairing");
     }
@@ -103,7 +123,7 @@ fn run_controller() -> Result<()> {
     rt.block_on(async {
         let listener = TcpListener::from_std(bind_dual_stack(&cfg.bind_address)?)?;
         let port = listener.local_addr()?.port();
-        let pairing = SasPairing::new(identity.fingerprint);
+        let pairing = SasPairing::new(identity.fingerprint, StatusSasListener);
 
         let _mdns = MdnsService::new("_s-led-controler._tcp", &instance_name, port)?;
 
@@ -116,7 +136,7 @@ fn run_controller() -> Result<()> {
 async fn serve_pipeline(
     listener: TcpListener,
     acceptor: TlsAcceptor,
-    pairing: SasPairing,
+    pairing: impl Pairing,
     spotify: Arc<dyn ISpotify>,
 ) {
     if std::env::var_os("SPOTILED_DRY_RUN").is_some() {

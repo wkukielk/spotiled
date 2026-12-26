@@ -113,7 +113,7 @@ impl Spotify {
         let cached_credentials = self.cache.as_ref().and_then(|c| c.credentials());
         match cached_credentials {
             Some(credentials) => Ok(credentials),
-            None => Err(SpotifyError::NoCache)
+            None => Err(SpotifyError::NoCache),
         }
     }
 

@@ -78,10 +78,7 @@ async fn connect_returns_led_connection_error_when_socket_fails() {
 
     let result = controller.connect("example.local").await;
 
-    assert!(matches!(
-        result,
-        Err(SongPipelineError::LEDConnectionError)
-    ));
+    assert!(matches!(result, Err(SongPipelineError::LEDConnectionError)));
 }
 
 #[tokio::test]

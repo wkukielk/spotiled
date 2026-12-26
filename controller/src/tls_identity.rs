@@ -34,7 +34,7 @@ fn load_or_generate_identity_(dir: &Path, subject_name: &str) -> Result<(TlsIden
     let config = ServerConfig::builder()
         .with_no_client_auth()
         .with_single_cert(certs, key)?;
-    
+
     let identity = TlsIdentity {
         acceptor: TlsAcceptor::from(Arc::new(config)),
         fingerprint: fingerprint,

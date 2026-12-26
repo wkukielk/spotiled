@@ -18,7 +18,7 @@ use crate::spotify::playback_event_listener::PlaybackEventListener;
 const LED_SOCKET_PORT: u16 = 8000;
 const RECONNECT_DELAY: Duration = Duration::from_secs(3);
 
-struct ActiveSession{
+struct ActiveSession {
     pub handle: JoinHandle<()>,
     pub hostname: String,
 }
@@ -27,7 +27,7 @@ impl ActiveSession {
     pub fn new(handle: JoinHandle<()>, hostname: &str) -> Self {
         Self {
             handle: handle,
-            hostname: hostname.to_string()
+            hostname: hostname.to_string(),
         }
     }
 }

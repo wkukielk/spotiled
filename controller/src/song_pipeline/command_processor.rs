@@ -9,10 +9,12 @@ pub trait CommandProcessor: Send {
 }
 
 pub struct ControllerCommandProcessor<C: Controller> {
-    controller: C
+    controller: C,
 }
 
-fn get_next_part<'a>(parts: &mut impl Iterator<Item=&'a str>) -> Result<&'a str, SongPipelineError> {
+fn get_next_part<'a>(
+    parts: &mut impl Iterator<Item = &'a str>,
+) -> Result<&'a str, SongPipelineError> {
     parts.next().ok_or(SongPipelineError::IllFormedCommand)
 }
 
