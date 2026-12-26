@@ -11,7 +11,6 @@ use super::Controller;
 use super::SongPipelineError;
 use super::song_handler::{DftCoverFetcher, SongHandler};
 
-use crate::dom_color::StdJPEGDecoder;
 use crate::led_socket::LedSocket;
 use crate::spotify::ISpotify;
 use crate::spotify::playback_event_listener::PlaybackEventListener;
@@ -45,7 +44,7 @@ pub struct PipelineController<S: LedSocket> {
     _socket: PhantomData<S>,
 }
 
-type Handler<S> = SongHandler<DftCoverFetcher, S, StdJPEGDecoder>;
+type Handler<S> = SongHandler<DftCoverFetcher, S>;
 
 impl<S> PipelineController<S>
 where
@@ -64,8 +63,8 @@ where
         let socket = S::connect(&url)
             .await
             .map_err(|_| SongPipelineError::LEDConnectionError)?;
-        let spoti = Arc::clone(&self.spotify);
-        Ok(Handler::<S>::new(spoti, socket))
+        let cover_fetcher = DftCoverFetcher::new(Arc::clone(&self.spotify));
+        Ok(Handler::<S>::new(cover_fetcher, socket))
     }
 
     async fn reconnect_stream(spotify: &Arc<dyn ISpotify>) -> BoxedStreamResult<MercuryResponse> {

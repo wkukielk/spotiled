@@ -24,29 +24,18 @@ mod ffi {
 
 pub use ffi::get_dominating_color;
 
-#[cfg_attr(test, mockall::automock)]
-pub trait JPEGDecoder: Send + Sync {
-    fn decode_jpg_to_rgb565(jpg: &[u8]) -> Result<Vec<u16>, image::ImageError>;
+fn decode_jpg_to_rgb565(jpg: &[u8]) -> Result<Vec<u16>, image::ImageError> {
+    use image::GenericImageView;
+    let img = image::load_from_memory_with_format(jpg, image::ImageFormat::Jpeg)?;
+    Ok(img
+        .pixels()
+        .map(|(_, _, px)| {
+            ((px[0] as u16 & 0xf8) << 8) | ((px[1] as u16 & 0xfc) << 3) | (px[2] as u16 >> 3)
+        })
+        .collect())
 }
 
-pub struct StdJPEGDecoder {}
-
-impl JPEGDecoder for StdJPEGDecoder {
-    fn decode_jpg_to_rgb565(jpg: &[u8]) -> Result<Vec<u16>, image::ImageError> {
-        use image::GenericImageView;
-        let img = image::load_from_memory_with_format(jpg, image::ImageFormat::Jpeg)?;
-        Ok(img
-            .pixels()
-            .map(|(_, _, px)| {
-                ((px[0] as u16 & 0xf8) << 8) | ((px[1] as u16 & 0xfc) << 3) | (px[2] as u16 >> 3)
-            })
-            .collect())
-    }
-}
-
-pub fn get_jpg_dominating_color<T: JPEGDecoder>(
-    jpg: bytes::Bytes,
-) -> Result<Rgb, image::ImageError> {
-    let pixels = T::decode_jpg_to_rgb565(&jpg)?;
+pub fn get_jpg_dominating_color(jpg: &[u8]) -> Result<Rgb, image::ImageError> {
+    let pixels = decode_jpg_to_rgb565(jpg)?;
     Ok(get_dominating_color(&pixels))
 }
