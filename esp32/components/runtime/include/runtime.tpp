@@ -117,8 +117,7 @@ template <typename T> void Runtime<T>::poll_button() noexcept {
         post_nowait(master::RestartRequest{runtime::TaskID::MASTER});
         break;
     case btn_press::short_:
-        if (!wifi_mgr->is_connected())
-            post_nowait(master::ReprovisionRequest{runtime::TaskID::MASTER});
+        post_nowait(master::ReprovisionRequest{runtime::TaskID::MASTER});
         break;
     case btn_press::no:
         break;
