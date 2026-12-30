@@ -5,12 +5,14 @@ use std::path::Path;
 #[derive(Deserialize)]
 pub struct Config {
     pub bind_address: String,
+    pub update_url: String,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Config {
             bind_address: "[::]:5432".to_string(),
+            update_url: "https://update.domena.pl/controller".to_string(),
         }
     }
 }

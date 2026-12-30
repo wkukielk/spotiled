@@ -2,3 +2,5 @@ target/
 build/
 .cache
 data/
+config.toml
+Releases/

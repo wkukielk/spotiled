@@ -1,0 +1,2 @@
+bind_address = "[::]:5432"
+update_url = "https://update.domena.pl/controller"

@@ -1,3 +1,6 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use velopack::{sources::HttpSource, UpdateCheck, UpdateManager, VelopackApp};
 use anyhow::Context;
 use anyhow::Result;
 use controller::config;
@@ -78,12 +81,24 @@ fn app_support_dir() -> PathBuf {
         .join("spotiled_controller")
 }
 
+fn load_config() -> Result<config::Config> {
+    let base = app_support_dir();
+    config::load(&base.join("config.toml"))
+}
+
 fn main() -> eframe::Result {
     env_logger::builder()
         .filter_level(LevelFilter::Info)
         .filter_module("librespot", LevelFilter::Debug)
         .filter_module("libmdns::fsm", LevelFilter::Error)
         .init();
+
+    VelopackApp::build().run();
+    std::thread::spawn(|| {
+        if let Err(e) = download_update() {
+            log::error!("update skipped: {e}");
+        }
+    });
 
     if std::env::var_os("SPOTILED_HEADLESS").is_some() {
         if let Err(err) = run_controller() {
@@ -103,9 +118,18 @@ fn main() -> eframe::Result {
     gui::run()
 }
 
+fn download_update() -> Result<()> {
+    let url = load_config()?.update_url;
+    log::info!("checking update at {}", url);
+    let manager = UpdateManager::new(HttpSource::new(url), None, None)?;
+    if let UpdateCheck::UpdateAvailable(info) = manager.check_for_updates()? {
+        manager.download_updates(&info, None)?;
+    }
+    Ok(())
+}
+
 fn run_controller() -> Result<()> {
-    let base = app_support_dir();
-    let cfg = config::load(&base.join("config.toml"))?;
+    let cfg = load_config()?;
 
     let rt = create_tokio_runtime();
     let spotify = Spotify::new();
