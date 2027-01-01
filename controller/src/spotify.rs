@@ -1,7 +1,7 @@
 pub mod playback_event_listener;
 
 use std::sync::RwLock;
-
+use std::path::Path;
 use anyhow::Result;
 use async_trait::async_trait;
 use futures_util::StreamExt;
@@ -88,19 +88,19 @@ impl Spotify {
             .join("/")
     }
 
-    pub fn new() -> Self {
+    pub fn new(support_dir: &Path) -> Self {
         Spotify {
-            cache: Spotify::create_cache(),
+            cache: Spotify::create_cache(support_dir),
             session: RwLock::new(None),
         }
     }
 
-    fn create_cache() -> Option<Cache> {
+    fn create_cache(support_dir: &Path) -> Option<Cache> {
         let size_limit = None;
         let cache = Cache::new(
-            Some(CACHE_PATH),
-            Some(CACHE_PATH),
-            Some(CACHE_PATH_AUDIO),
+            Some(support_dir.join(CACHE_PATH)),
+            Some(support_dir.join(CACHE_PATH)),
+            Some(support_dir.join(CACHE_PATH_AUDIO)),
             size_limit,
         )
         .inspect_err(|err| {

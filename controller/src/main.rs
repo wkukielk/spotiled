@@ -132,7 +132,7 @@ fn run_controller() -> Result<()> {
     let cfg = load_config()?;
 
     let rt = create_tokio_runtime();
-    let spotify = Spotify::new();
+    let spotify = Spotify::new(&base);
     let spotify: Arc<dyn ISpotify> = Arc::new(spotify);
 
     let instance_name = get_hostname();
