@@ -5,6 +5,9 @@ import Downloads from './Downloads.astro';
 import { getTranslations } from '../i18n';
 
 const t = getTranslations(Astro.currentLocale);
+
+// TODO: placeholder (Big Buck Bunny), replace with the Spotiled video
+const videoId = 'aqz-KE-bpKQ';
 ---
 
 <div id="container">
@@ -18,7 +21,15 @@ const t = getTranslations(Astro.currentLocale);
             <p>{t.about}</p>
 
             <h2>{t.howItWorksHeading}</h2>
-            {"{"}youtube-video{"}"}
+            <iframe
+                class="video"
+                src={`https://www.youtube-nocookie.com/embed/${videoId}?hl=${Astro.currentLocale}`}
+                title={t.videoTitle}
+                loading="lazy"
+                referrerpolicy="strict-origin-when-cross-origin"
+                allow="encrypted-media; picture-in-picture; fullscreen"
+                allowfullscreen
+            ></iframe>
             <Downloads/>
 		</section>
 	</main>
@@ -133,6 +144,14 @@ const t = getTranslations(Astro.currentLocale);
 		border-radius: 8px;
 		border: 1px solid transparent;
 		padding: 6px 8px;
+	}
+
+	.video {
+		display: block;
+		width: 100%;
+		aspect-ratio: 16 / 9;
+		border: 0;
+		border-radius: 10px;
 	}
 
 	.releases {
