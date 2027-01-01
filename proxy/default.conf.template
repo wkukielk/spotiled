@@ -1,3 +1,9 @@
+# Landing page language, from the browser's most preferred language
+map $http_accept_language $site_lang {
+    default en;
+    ~*^pl   pl;
+}
+
 server {
     listen 8080;
     listen [::]:8080;
@@ -34,6 +40,21 @@ server {
         root /usr/share/nginx/html;
         add_header Cache-Control "no-cache";
         try_files $uri =404;
+    }
+
+    location = / {
+        add_header Vary "Accept-Language" always;
+        return 302 /$site_lang/;
+    }
+
+    location ~ ^/(en|pl)$ {
+        return 301 /$1/;
+    }
+
+    location ~ ^/(en/|pl/|_astro/|favicon\.) {
+        root /usr/share/nginx/html;
+        index index.html;
+        try_files $uri $uri/ =404;
     }
 
     location / {

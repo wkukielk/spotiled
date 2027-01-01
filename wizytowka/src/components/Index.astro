@@ -2,6 +2,9 @@
 import astroLogo from '../assets/astro.svg';
 import background from '../assets/background.svg';
 import Downloads from './Downloads.astro';
+import { getTranslations } from '../i18n';
+
+const t = getTranslations(Astro.currentLocale);
 ---
 
 <div id="container">
@@ -9,17 +12,12 @@ import Downloads from './Downloads.astro';
 	<main>
 		<section id="hero">
             <h1> Spotiled </h1>
-            <p> Match LED color with currently playing album. </p>
+            <p>{t.tagline}</p>
 
-            <h2> About </h2>
-            <p>
-                Spotiled system features Spotiled ESP32, Spotiled Controller and a mobile app.
-                Spotiled ESP32 is connected to the LEDs. In manual mode mobile app connects to ESP32 and controls it.
-                In auto mode mobile app connects to the controller which connects to ESP32. Every time you play a song
-                on Spotify, controller tells ESP32 to change LED color so that it matches this song's album cover.
-            </p>
+            <h2>{t.aboutHeading}</h2>
+            <p>{t.about}</p>
 
-            <h2> How it works </h2>
+            <h2>{t.howItWorksHeading}</h2>
             {"{"}youtube-video{"}"}
             <Downloads/>
 		</section>

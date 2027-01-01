@@ -1,23 +1,25 @@
 ---
+import { getTranslations } from '../i18n';
 
+const t = getTranslations(Astro.currentLocale);
 ---
 
 <section aria-labelledby="downloads-heading">
-    <h2 id="downloads-heading">Downloads</h2>
+    <h2 id="downloads-heading">{t.downloadsHeading}</h2>
 
     <section aria-labelledby="controller-downloads-heading">
-        <h3 id="controller-downloads-heading">Download controller</h3>
+        <h3 id="controller-downloads-heading">{t.controllerHeading}</h3>
         <ul role="list">
-            <li><a href="/controller/">Download for Windows</a></li>
-            <li><a href="/controller/">Download for macOS</a></li>
-            <li><a href="/controller/spotiled-controller.AppImage">Download for Linux</a></li>
+            <li><a href="/controller/">{t.downloadFor} {t.osy[0]} </a></li>
+            <li><a href="/controller/">{t.downloadFor} {t.osy[1]} </a></li>
+            <li><a href="/controller/spotiled-controller.AppImage">{t.downloadFor} {t.osy[2]} </a></li>
         </ul>
     </section>
 
     <section aria-labelledby="app-download-heading">
-        <h3 id="app-download-heading">Download mobile app</h3>
+        <h3 id="app-download-heading">{t.appHeading}</h3>
         <ul role="list">
-            <li><a href="appstore">Download for iOS</a></li>
+            <li><a href="appstore">{t.downloadFor} iOS</a></li>
         </ul>
     </section>
 </section>
