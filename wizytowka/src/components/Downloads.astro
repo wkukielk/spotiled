@@ -1,0 +1,69 @@
+---
+
+---
+
+<section aria-labelledby="downloads-heading">
+    <h2 id="downloads-heading">Downloads</h2>
+
+    <section aria-labelledby="controller-downloads-heading">
+        <h3 id="controller-downloads-heading">Download controller</h3>
+        <ul role="list">
+            <li><a href="/controller/">Download for Windows</a></li>
+            <li><a href="/controller/">Download for macOS</a></li>
+            <li><a href="/controller/spotiled-controller.AppImage">Download for Linux</a></li>
+        </ul>
+    </section>
+
+    <section aria-labelledby="app-download-heading">
+        <h3 id="app-download-heading">Download mobile app</h3>
+        <ul role="list">
+            <li><a href="appstore">Download for iOS</a></li>
+        </ul>
+    </section>
+</section>
+
+<style>
+    h3 {
+        margin: 0 0 0.5em;
+        font-size: 1.25em;
+    }
+
+    section[aria-labelledby="controller-downloads-heading"] {
+        margin-bottom: 1.25em;
+    }
+
+    ul {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        width: fit-content;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    a {
+        display: block;
+        flex: 1;
+        padding: 0.75rem 1.25rem;
+        border-radius: 10px;
+        background: var(--color-accent);
+        color: var(--color-on-accent);
+        text-decoration: none;
+    }
+
+    a:hover {
+        background: var(--color-accent-hover);
+    }
+
+    a:focus-visible {
+        outline: 3px solid var(--color-focus);
+        outline-offset: 3px;
+    }
+
+    @media screen and (max-width: 768px) {
+        ul {
+            flex-direction: column;
+        }   
+    }
+</style>

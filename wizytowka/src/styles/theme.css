@@ -1,0 +1,29 @@
+/* Components should only use these variables, never raw colors. */
+:root {
+	color-scheme: light dark;
+
+	--color-bg: #ffffff;
+	--color-text: #111827;
+	--color-text-muted: #4b5563;
+	--color-accent: #3245ff;
+	--color-accent-hover: #2433c4;
+	--color-on-accent: #ffffff;
+	--color-focus: #111827;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root {
+		--color-bg: #0f1117;
+		--color-text: #f3f4f6;
+		--color-text-muted: #b6bcc8;
+		--color-accent: #4a5cff;
+		--color-accent-hover: #3546e0;
+		--color-on-accent: #ffffff;
+		--color-focus: #f3f4f6;
+	}
+}
+
+html {
+	background: var(--color-bg);
+	color: var(--color-text);
+}
