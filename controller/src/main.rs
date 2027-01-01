@@ -129,7 +129,8 @@ fn download_update() -> Result<()> {
 }
 
 fn run_controller() -> Result<()> {
-    let cfg = load_config()?;
+    let base = app_support_dir();
+    let cfg = config::create_default(&base.join("config.toml"))?;
 
     let rt = create_tokio_runtime();
     let spotify = Spotify::new(&base);
