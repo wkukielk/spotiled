@@ -44,7 +44,9 @@ target_include_directories(dom_color PUBLIC
     src/hsv_histograms
 )
 
-include(gccoptions.cmake)
+if(NOT MSVC)
+	include(gccoptions.cmake)
+endif()
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     option(DOM_COLOR_BUILD_TESTS "Build dom_color unit tests" ON)

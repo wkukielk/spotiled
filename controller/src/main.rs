@@ -75,14 +75,16 @@ fn get_hostname() -> String {
     instance_name_local.split(".").next().unwrap().to_string()
 }
 
-fn app_support_dir() -> PathBuf {
-    dirs::config_dir()
+fn app_support_dir() -> Result<PathBuf> {
+    let dir = dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("spotiled_controller")
+        .join("spotiled_controller");
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
 }
 
 fn load_config() -> Result<config::Config> {
-    let base = app_support_dir();
+    let base = app_support_dir()?;
     config::load(&base.join("config.toml"))
 }
 
@@ -110,7 +112,7 @@ fn main() -> eframe::Result {
 
     std::thread::spawn(|| {
         if let Err(err) = run_controller() {
-            log::error!("controller failed: {err:#}");
+            log::error!("controller failed: {err:?}");
             status::set(ControllerStatus::Error(format!("{err:#}")));
         }
     });
@@ -129,8 +131,12 @@ fn download_update() -> Result<()> {
 }
 
 fn run_controller() -> Result<()> {
-    let base = app_support_dir();
-    let cfg = config::create_default(&base.join("config.toml"))?;
+    let base = app_support_dir()?;
+    let cfgpath = &base.join("config.toml");
+    let cfg = match config::load(cfgpath) {
+        Ok(cfg) => cfg,
+        Err(_) => config::create_default(cfgpath)?
+    };
 
     let rt = create_tokio_runtime();
     let spotify = Spotify::new(&base);

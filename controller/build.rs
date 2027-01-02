@@ -1,11 +1,16 @@
 fn main() {
     let dom_color = cmake::Config::new("../dom_color")
         .build_target("dom_color")
+        .profile("Release")
         .build();
 
     println!(
-        "cargo:rustc-link-search=native={}/build",
-        dom_color.display()
+	    "cargo:rustc-link-search=native={}/build/",
+ 	   	dom_color.display()
+	);
+    println!(
+    	"cargo:rustc-link-search=native={}/build/Release/",
+    	dom_color.display()
     );
     println!("cargo:rustc-link-lib=static=dom_color");
 

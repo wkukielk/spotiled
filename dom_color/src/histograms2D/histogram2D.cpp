@@ -10,7 +10,7 @@ namespace hist2D {
     };
 
     Histogram::Histogram(uint16_t exclusive_upper_bound_x, uint16_t exclusive_upper_bound_y) :
-        clusters{(MyCluster(*)[sz][sz])(new MyCluster[sz * sz]{})},
+        clusters{new MyCluster[1][sz][sz]()},
         upper_bound_x{exclusive_upper_bound_x}, upper_bound_y{exclusive_upper_bound_y} {}
 
     Histogram::~Histogram() { delete[] clusters; }

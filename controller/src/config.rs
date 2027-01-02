@@ -22,7 +22,7 @@ impl Default for Config {
 pub fn create_default(path: &Path) -> anyhow::Result<Config> {
     ensure!(!path.exists(), "config already exists");
     let cfg = Config::default();
-    fs::write(path, serde_json::to_string(&cfg)?)?;
+    fs::write(path, toml::to_string(&cfg)?)?;
     Ok(cfg)
 }
 
